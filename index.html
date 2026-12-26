@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>虹の配色ラボ — 色覚シミュレーション付きパレット工房</title>
+<meta name="description" content="調和ルールで5色パレットを作り、WCAGコントラストと色覚シミュレーションで確かめ、CSS変数として書き出す実用ツール。">
+<meta name="theme-color" content="#14161c">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect x='6' y='14' width='16' height='72' fill='%23e4572e'/%3E%3Crect x='24' y='14' width='16' height='72' fill='%23f2a03d'/%3E%3Crect x='42' y='14' width='16' height='72' fill='%232e933c'/%3E%3Crect x='60' y='14' width='16' height='72' fill='%232a6fdb'/%3E%3Crect x='78' y='14' width='16' height='72' fill='%237b4ea3'/%3E%3C/svg%3E">
+<style>
+:root{
+  --surface:#14161c; --surface-2:#1c1f27; --surface-3:#262a35;
+  --on-surface:#f2f0ea; --muted:#b9bcc7; --outline:#3a3f4d;
+  --primary:#f2a03d; --on-primary:#241503; --error:#ff8a7a; --ok:#7fd08c;
+  --r-s:8px; --r-m:12px; --r-l:16px;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--surface);color:var(--on-surface);
+  font-family:"Hiragino Kaku Gothic ProN","Noto Sans JP",system-ui,sans-serif;
+  line-height:1.65;font-size:16px}
+:focus-visible{outline:3px solid var(--primary);outline-offset:2px;border-radius:4px}
+button{font:inherit;cursor:pointer;touch-action:manipulation}
+.skip{position:absolute;left:-9999px;top:0;background:var(--primary);color:var(--on-primary);padding:12px 16px;z-index:9}
+.skip:focus{left:8px;top:8px}
+header{max-width:1180px;margin:0 auto;padding:28px 20px 8px;display:flex;flex-wrap:wrap;gap:16px;align-items:end;justify-content:space-between}
+h1{font-size:clamp(28px,4.5vw,42px);line-height:1.2;margin:0;letter-spacing:.01em}
+h1 .en{display:block;font-size:13px;font-weight:600;letter-spacing:.28em;color:var(--muted);margin-top:6px}
+.lede{color:var(--muted);max-width:62ch;margin:10px 0 0}
+main{max-width:1180px;margin:0 auto;padding:16px 20px 56px}
+.controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0}
+.controls .group{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+label.lab{font-size:13px;color:var(--muted);font-weight:700}
+.chip{min-height:44px;padding:8px 14px;border-radius:999px;border:1px solid var(--outline);
+  background:var(--surface-2);color:var(--on-surface);font-weight:600}
+.chip[aria-pressed="true"]{background:var(--primary);color:var(--on-primary);border-color:var(--primary)}
+.btn{min-height:44px;padding:8px 18px;border-radius:var(--r-m);border:1px solid var(--outline);
+  background:var(--surface-3);color:var(--on-surface);font-weight:700}
+.btn.primary{background:var(--primary);color:var(--on-primary);border-color:var(--primary)}
+.btn:active{transform:translateY(1px)}
+input[type="color"]{width:52px;height:44px;padding:2px;border:1px solid var(--outline);
+  border-radius:var(--r-s);background:var(--surface-2);cursor:pointer}
+/* 大胆さの1か所: 画面を貫く5本の色柱 */
+.columns{display:grid;grid-template-columns:repeat(5,1fr);border-radius:var(--r-l);overflow:hidden;
+  border:1px solid var(--outline);min-height:340px}
+.col{position:relative;display:flex;flex-direction:column;justify-content:flex-end;gap:2px;
+  padding:16px 14px;min-width:0;transition:background-color .25s ease}
+.col .name{font-weight:800;font-size:17px;line-height:1.3;word-break:break-all}
+.col .hex{font-variant-numeric:tabular-nums;font-weight:700;letter-spacing:.04em}
+.col .hsl{font-size:12px;opacity:.85;font-variant-numeric:tabular-nums}
+.col .row{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
+.col .mini{min-height:44px;min-width:44px;padding:6px 10px;border-radius:var(--r-s);
+  border:1px solid currentColor;background:transparent;color:inherit;font-weight:700;font-size:13px}
+.col .mini[aria-pressed="true"]{background:rgba(127,127,127,.35)}
+.col input[type="text"]{width:100%;min-height:44px;margin-top:8px;padding:6px 8px;font-size:16px;
+  border-radius:var(--r-s);border:1px solid currentColor;background:rgba(127,127,127,.18);color:inherit;
+  font-variant-numeric:tabular-nums;text-transform:uppercase}
+.hint{color:var(--muted);font-size:13px;margin:8px 2px 0}
+kbd{border:1px solid var(--outline);border-bottom-width:2px;border-radius:4px;padding:0 6px;font-family:inherit;background:var(--surface-2)}
+section{margin-top:36px}
+h2{font-size:22px;margin:0 0 6px}
+.sub{color:var(--muted);margin:0 0 14px;max-width:70ch}
+.strip{display:grid;grid-template-columns:150px repeat(5,1fr);gap:6px;align-items:stretch;margin-bottom:6px}
+.strip .who{display:flex;align-items:center;font-weight:700;font-size:14px;padding-right:8px}
+.strip .cell{height:52px;border-radius:var(--r-s);border:1px solid var(--outline);
+  display:flex;align-items:end;padding:4px 8px;font-size:11px;font-variant-numeric:tabular-nums}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{border:1px solid var(--outline);padding:8px;text-align:center;font-size:14px}
+th{background:var(--surface-2)}
+td .sw{display:inline-block;width:16px;height:16px;border-radius:4px;border:1px solid var(--outline);vertical-align:-3px;margin-right:6px}
+.badge{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:800;border:1px solid currentColor}
+.badge.ok{color:var(--ok)} .badge.ng{color:var(--error)}
+.scroll{overflow-x:auto}
+.export{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+pre{background:var(--surface-2);border:1px solid var(--outline);border-radius:var(--r-m);
+  padding:14px;overflow-x:auto;font-size:13.5px;line-height:1.6;margin:0 0 10px}
+.shelf{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px}
+.saved{border:1px solid var(--outline);border-radius:var(--r-m);overflow:hidden;background:var(--surface-2)}
+.saved .bars{display:flex;height:64px}
+.saved .bars span{flex:1}
+.saved .meta{padding:10px 12px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.saved .meta b{font-size:14px}
+.saved .row{display:flex;gap:6px;padding:0 12px 12px}
+.empty{border:1px dashed var(--outline);border-radius:var(--r-m);padding:24px;color:var(--muted);text-align:center}
+.toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,16px);opacity:0;pointer-events:none;
+  background:var(--on-surface);color:var(--surface);font-weight:700;padding:12px 20px;border-radius:999px;
+  transition:opacity .2s ease,transform .2s ease;z-index:10;max-width:90vw;text-align:center}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+footer{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--muted);font-size:13px}
+@media (max-width:720px){
+  .columns{grid-template-columns:1fr;min-height:0}
+  .col{min-height:118px}
+  .strip{grid-template-columns:96px repeat(5,1fr)}
+  .strip .cell{font-size:0}
+  .export{grid-template-columns:1fr}
+}
+@media (prefers-reduced-motion:reduce){
+  *{transition:none!important;scroll-behavior:auto!important}
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#palette">パレットへ移動</a>
+<header>
+  <div>
+    <h1>虹の配色ラボ<span class="en">NIJIIRO LAB — PALETTE WORKSHOP</span></h1>
+    <p class="lede">種の色から調和ルールで5色を組み、コントラストと色覚シミュレーションで確かめて、CSS変数として持ち帰る実験室です。</p>
+  </div>
+  <div class="controls" style="margin:0">
+    <button class="btn primary" id="shuffle" type="button">組み直す</button>
+    <button class="btn" id="save" type="button">棚に保存する</button>
+  </div>
+</header>
+<main>
+  <div class="controls" role="group" aria-label="調和ルール">
+    <span class="lab">調和ルール</span>
+    <div class="group" id="rules"></div>
+  </div>
+  <div class="controls">
+    <label class="lab" for="seed">種の色</label>
+    <input type="color" id="seed" value="#2a6fdb">
+    <span class="hint" style="margin:0">種を変えると、鍵をかけていない色が組み直されます。</span>
+  </div>
+
+  <div class="columns" id="palette" aria-label="現在のパレット"></div>
+  <p class="hint"><kbd>Space</kbd> で組み直し、<kbd>S</kbd> で棚に保存。鍵をかけた色は組み直しても残ります。色名は近い日本の伝統色です。</p>
+
+  <section aria-labelledby="h-vision">
+    <h2 id="h-vision">色覚シミュレーション</h2>
+    <p class="sub">色の見え方が違う人には、このパレットがどう届くか。似て見える色が並んでいたら、明るさの差をつけるのが近道です。</p>
+    <div id="vision"></div>
+  </section>
+
+  <section aria-labelledby="h-contrast">
+    <h2 id="h-contrast">コントラスト表</h2>
+    <p class="sub">文字色×背景色の組み合わせごとの比です。本文なら4.5以上（AA）、大きな文字なら3以上が目安。白と黒も相手に入れています。</p>
+    <div class="scroll"><table id="contrast" aria-label="コントラスト比の一覧"></table></div>
+  </section>
+
+  <section aria-labelledby="h-export">
+    <h2 id="h-export">持ち帰る</h2>
+    <p class="sub">役割名つきのCSS変数と、JSON。貼るだけで使えます。</p>
+    <div class="export">
+      <div>
+        <pre id="cssOut" tabindex="0"></pre>
+        <button class="btn" id="copyCss" type="button">CSS変数をコピー</button>
+      </div>
+      <div>
+        <pre id="jsonOut" tabindex="0"></pre>
+        <button class="btn" id="copyJson" type="button">JSONをコピー</button>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-shelf">
+    <h2 id="h-shelf">パレットの棚 <span id="shelfCount" style="color:var(--muted);font-size:15px"></span></h2>
+    <p class="sub">保存したパレットはこの端末に残ります。押すと作業台に戻ります。</p>
+    <div class="shelf" id="shelf"></div>
+    <div class="empty" id="shelfEmpty">まだ空っぽです。気に入った組み合わせができたら「棚に保存する」を押してください。</div>
+  </section>
+</main>
+<footer>Museの工房 — 虹の配色ラボ。色覚シミュレーションは行列近似（Machadoら）による目安です。</footer>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+"use strict";
+/*PURE-BEGIN*/
+const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+function hexToRgb(hex){
+  const m=/^#?([0-9a-f]{6})$/i.exec(String(hex).trim());
+  if(!m) return null;
+  const n=parseInt(m[1],16);
+  return {r:(n>>16)&255,g:(n>>8)&255,b:n&255};
+}
+function rgbToHex({r,g,b}){
+  const h=v=>clamp(Math.round(v),0,255).toString(16).padStart(2,"0");
+  return "#"+h(r)+h(g)+h(b);
+}
+function rgbToHsl({r,g,b}){
+  r/=255;g/=255;b/=255;
+  const max=Math.max(r,g,b),min=Math.min(r,g,b),l=(max+min)/2;
+  if(max===min) return {h:0,s:0,l:l*100};
+  const d=max-min, s=l>0.5?d/(2-max-min):d/(max+min);
+  let h;
+  if(max===r) h=((g-b)/d+(g<b?6:0));
+  else if(max===g) h=(b-r)/d+2;
+  else h=(r-g)/d+4;
+  return {h:h*60,s:s*100,l:l*100};
+}
+function hslToRgb({h,s,l}){
+  h=((h%360)+360)%360; s=clamp(s,0,100)/100; l=clamp(l,0,100)/100;
+  const c=(1-Math.abs(2*l-1))*s, x=c*(1-Math.abs((h/60)%2-1)), m=l-c/2;
+  let r=0,g=0,b=0;
+  if(h<60){r=c;g=x}else if(h<120){r=x;g=c}else if(h<180){g=c;b=x}
+  else if(h<240){g=x;b=c}else if(h<300){r=x;b=c}else{r=c;b=x}
+  return {r:(r+m)*255,g:(g+m)*255,b:(b+m)*255};
+}
+function luminance({r,g,b}){
+  const f=v=>{v/=255;return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4)};
+  return 0.2126*f(r)+0.7152*f(g)+0.0722*f(b);
+}
+function contrastRatio(a,b){
+  const la=luminance(a),lb=luminance(b);
+  return (Math.max(la,lb)+0.05)/(Math.min(la,lb)+0.05);
+}
+/* 色覚シミュレーション行列（Machado et al. 2009, severity 1.0） */
+const CVD={
+  protan:[0.152286,1.052583,-0.204868, 0.114503,0.786281,0.099216, -0.003882,-0.048116,1.051998],
+  deutan:[0.367322,0.860646,-0.227968, 0.280085,0.672501,0.047413, -0.011820,0.042940,0.968881],
+  tritan:[1.255528,-0.076749,-0.178779, -0.078411,0.930809,0.147602, 0.004733,0.691367,0.303900],
+  achroma:[0.299,0.587,0.114, 0.299,0.587,0.114, 0.299,0.587,0.114]
+};
+function simulateCvd(rgb,type){
+  const m=CVD[type]; if(!m) return rgb;
+  return {
+    r:clamp(m[0]*rgb.r+m[1]*rgb.g+m[2]*rgb.b,0,255),
+    g:clamp(m[3]*rgb.r+m[4]*rgb.g+m[5]*rgb.b,0,255),
+    b:clamp(m[6]*rgb.r+m[7]*rgb.g+m[8]*rgb.b,0,255)
+  };
+}
+/* 調和ルール: 種のHSLから5色の [色相差, 彩度倍率, 明度] を作る */
+const RULES={
+  analogous:{label:"類似",make:h=>[[-36,0.85,38],[-18,0.95,52],[0,1,50],[18,0.9,62],[36,0.8,74]]},
+  complement:{label:"補色",make:h=>[[0,1,46],[0,0.75,68],[180,0.95,50],[180,0.7,70],[0,0.35,88]]},
+  triad:{label:"三色",make:h=>[[0,1,48],[120,0.9,50],[240,0.9,54],[0,0.45,80],[120,0.4,82]]},
+  split:{label:"分裂補色",make:h=>[[0,1,48],[150,0.9,52],[210,0.9,52],[0,0.4,82],[180,0.35,86]]},
+  tetrad:{label:"四色",make:h=>[[0,1,48],[90,0.85,52],[180,0.95,50],[270,0.85,54],[0,0.35,86]]},
+  mono:{label:"単色",make:h=>[[0,1,30],[0,0.95,44],[0,0.85,58],[0,0.6,72],[0,0.35,88]]}
+};
+function buildPalette(seedHex,ruleKey,jitter){
+  const rgb=hexToRgb(seedHex), hsl=rgbToHsl(rgb);
+  const satBase=clamp(hsl.s,28,92);
+  return RULES[ruleKey].make(hsl.h).map(([dh,sm,l],i)=>{
+    const j=jitter?jitter(i):{h:0,s:0,l:0};
+    return rgbToHex(hslToRgb({h:hsl.h+dh+j.h,s:clamp(satBase*sm+j.s,6,96),l:clamp(l+j.l,10,94)}));
+  });
+}
+/* 近い伝統色（代表40色） */
+const TRADITIONAL=[
+["桜色","#fef4f4"],["薄桜","#fdeff2"],["桃色","#f47983"],["紅梅色","#f2a0a1"],["薔薇色","#e9546b"],
+["朱色","#eb471f"],["緋色","#d3381c"],["茜色","#b7282e"],["臙脂","#9d2933"],["栗色","#762f07"],
+["柿色","#ed6d3d"],["蜜柑色","#f08300"],["山吹色","#f8b500"],["黄金","#e6b422"],["菜の花色","#ffec47"],
+["檸檬色","#f7d94c"],["若草色","#c3d825"],["萌黄色","#aacf53"],["苔色","#69821b"],["常磐色","#007b43"],
+["深緑","#00552e"],["浅葱色","#00a3af"],["水色","#bce2e8"],["空色","#a0d8ef"],["露草色","#38a1db"],
+["群青色","#4c6cb3"],["瑠璃色","#1e50a2"],["紺色","#223a70"],["藍色","#165e83"],["藤色","#bbbcde"],
+["菖蒲色","#674598"],["江戸紫","#745399"],["葡萄色","#522f60"],["牡丹色","#e7609e"],["撫子色","#eebbcb"],
+["生成り色","#fbfaf5"],["象牙色","#f8f4e6"],["灰色","#7d7d7d"],["墨色","#595857"],["漆黒","#0d0d0d"]
+].map(([name,hex])=>({name,rgb:hexToRgb(hex)}));
+function nearestName(rgb){
+  let best=null,bd=1e9;
+  for(const t of TRADITIONAL){
+    const d=(rgb.r-t.rgb.r)**2+(rgb.g-t.rgb.g)**2+(rgb.b-t.rgb.b)**2;
+    if(d<bd){bd=d;best=t.name}
+  }
+  return best;
+}
+function readableOn(rgb){
+  return contrastRatio(rgb,{r:255,g:255,b:255})>=contrastRatio(rgb,{r:10,g:10,b:14})
+    ? "#ffffff" : "#101014";
+}
+/*PURE-END*/
+
+/* ---------- 状態 ---------- */
+const LS_KEY="nijiiro-lab-v1";
+let state={rule:"analogous",seed:"#2a6fdb",colors:[],locked:[false,false,false,false,false],shelf:[]};
+function load(){
+  try{
+    const raw=JSON.parse(localStorage.getItem(LS_KEY)||"null");
+    if(!raw||typeof raw!=="object") return;
+    if(RULES[raw.rule]) state.rule=raw.rule;
+    if(hexToRgb(raw.seed||"")) state.seed=raw.seed;
+    if(Array.isArray(raw.colors)&&raw.colors.length===5&&raw.colors.every(c=>hexToRgb(c))) state.colors=raw.colors;
+    if(Array.isArray(raw.locked)&&raw.locked.length===5) state.locked=raw.locked.map(Boolean);
+    if(Array.isArray(raw.shelf)) state.shelf=raw.shelf.filter(p=>p&&typeof p.name==="string"
+      &&Array.isArray(p.colors)&&p.colors.length===5&&p.colors.every(c=>hexToRgb(c))).slice(0,60);
+  }catch(e){/* 壊れた保存は読み捨てる */}
+}
+function persist(){
+  try{localStorage.setItem(LS_KEY,JSON.stringify(state))}
+  catch(e){toast("保存できませんでした（容量不足かもしれません）")}
+}
+const $=id=>document.getElementById(id);
+let toastTimer=0;
+function toast(msg){
+  const t=$("toast"); t.textContent=msg; t.classList.add("show");
+  clearTimeout(toastTimer); toastTimer=setTimeout(()=>t.classList.remove("show"),2200);
+}
+async function copyText(text,msg){
+  try{await navigator.clipboard.writeText(text);toast(msg)}
+  catch(e){
+    const ta=document.createElement("textarea");ta.value=text;document.body.appendChild(ta);
+    ta.select();document.execCommand("copy");ta.remove();toast(msg);
+  }
+}
+
+/* ---------- 組み立て ---------- */
+function regenerate(jittered){
+  const fresh=buildPalette(state.seed,state.rule,jittered?()=>({
+    h:(Math.random()-0.5)*14, s:(Math.random()-0.5)*16, l:(Math.random()-0.5)*10
+  }):null);
+  state.colors=fresh.map((c,i)=>state.locked[i]&&state.colors[i]?state.colors[i]:c);
+}
+function renderRules(){
+  $("rules").innerHTML=Object.entries(RULES).map(([k,r])=>
+    `<button type="button" class="chip" data-rule="${k}" aria-pressed="${state.rule===k}">${r.label}</button>`).join("");
+  $("rules").querySelectorAll("[data-rule]").forEach(b=>b.addEventListener("click",()=>{
+    state.rule=b.dataset.rule; regenerate(false); renderAll(); persist();
+  }));
+}
+function renderPalette(){
+  $("palette").innerHTML=state.colors.map((hex,i)=>{
+    const rgb=hexToRgb(hex), hsl=rgbToHsl(rgb), fg=readableOn(rgb);
+    return `<div class="col" style="background:${hex};color:${fg}">
+      <div class="name">${nearestName(rgb)}</div>
+      <div class="hex">${hex.toUpperCase()}</div>
+      <div class="hsl">H ${Math.round(hsl.h)}° S ${Math.round(hsl.s)}% L ${Math.round(hsl.l)}%</div>
+      <input type="text" value="${hex.toUpperCase()}" data-hex="${i}" aria-label="${i+1}番目の色の16進数" spellcheck="false">
+      <div class="row">
+        <button type="button" class="mini" data-copy="${i}" aria-label="${hex} をコピー">コピー</button>
+        <button type="button" class="mini" data-lock="${i}" aria-pressed="${state.locked[i]}" aria-label="${i+1}番目の色に鍵をかける">${state.locked[i]?"鍵あり":"鍵なし"}</button>
+      </div>
+    </div>`;
+  }).join("");
+  $("palette").querySelectorAll("[data-copy]").forEach(b=>b.addEventListener("click",()=>{
+    const hex=state.colors[+b.dataset.copy];
+    copyText(hex.toUpperCase(),hex.toUpperCase()+" をコピーしました");
+  }));
+  $("palette").querySelectorAll("[data-lock]").forEach(b=>b.addEventListener("click",()=>{
+    const i=+b.dataset.lock; state.locked[i]=!state.locked[i]; renderPalette(); persist();
+  }));
+  $("palette").querySelectorAll("[data-hex]").forEach(inp=>inp.addEventListener("change",()=>{
+    const rgb=hexToRgb(inp.value);
+    if(!rgb){toast("色は #RRGGBB の形で入れてください");renderPalette();return}
+    state.colors[+inp.dataset.hex]=rgbToHex(rgb); renderAll(); persist();
+  }));
+}
+function renderVision(){
+  const rows=[["通常の見え方",null],["1型（赤が弱い）","protan"],["2型（緑が弱い）","deutan"],
+              ["3型（青が弱い）","tritan"],["色を感じない","achroma"]];
+  $("vision").innerHTML=rows.map(([label,type])=>{
+    const cells=state.colors.map(hex=>{
+      const rgb=hexToRgb(hex), sim=type?simulateCvd(rgb,type):rgb, simHex=rgbToHex(sim);
+      return `<div class="cell" style="background:${simHex};color:${readableOn(sim)}">${simHex.toUpperCase()}</div>`;
+    }).join("");
+    return `<div class="strip"><div class="who">${label}</div>${cells}</div>`;
+  }).join("");
+}
+function renderContrast(){
+  const partners=[...state.colors.map((hex,i)=>({label:(i+1)+" "+hex.toUpperCase(),hex})),
+                  {label:"白 #FFFFFF",hex:"#ffffff"},{label:"黒 #101014",hex:"#101014"}];
+  const head="<tr><th>文字＼背景</th>"+partners.map(p=>
+    `<th><span class="sw" style="background:${p.hex}"></span>${p.label}</th>`).join("")+"</tr>";
+  const body=partners.map(row=>{
+    const cells=partners.map(col=>{
+      if(row.hex===col.hex) return "<td>—</td>";
+      const ratio=contrastRatio(hexToRgb(row.hex),hexToRgb(col.hex));
+      const badge=ratio>=4.5?'<span class="badge ok">AA</span>'
+        :ratio>=3?'<span class="badge ok">大文字AA</span>':'<span class="badge ng">不足</span>';
+      return `<td>${ratio.toFixed(2)}<br>${badge}</td>`;
+    }).join("");
+    return `<tr><th><span class="sw" style="background:${row.hex}"></span>${row.label}</th>${cells}</tr>`;
+  }).join("");
+  $("contrast").innerHTML=head+body;
+}
+const ROLE_NAMES=["primary","secondary","tertiary","accent","surface-tint"];
+function renderExport(){
+  $("cssOut").textContent=":root{\n"+state.colors.map((hex,i)=>
+    `  --color-${ROLE_NAMES[i]}: ${hex}; /* ${nearestName(hexToRgb(hex))} */`).join("\n")+"\n}";
+  $("jsonOut").textContent=JSON.stringify(state.colors.map((hex,i)=>({
+    role:ROLE_NAMES[i],hex,name:nearestName(hexToRgb(hex))})),null,2);
+}
+function renderShelf(){
+  $("shelfCount").textContent=state.shelf.length?`（${state.shelf.length}組）`:"";
+  $("shelfEmpty").style.display=state.shelf.length?"none":"";
+  $("shelf").innerHTML=state.shelf.map((p,i)=>`
+    <div class="saved">
+      <div class="bars">${p.colors.map(c=>`<span style="background:${c}"></span>`).join("")}</div>
+      <div class="meta"><b>${p.name}</b><span style="color:var(--muted);font-size:12px">${p.ruleLabel||""}</span></div>
+      <div class="row">
+        <button type="button" class="btn" data-load="${i}">作業台へ</button>
+        <button type="button" class="btn" data-del="${i}" aria-label="${p.name} を棚から外す">外す</button>
+      </div>
+    </div>`).join("");
+  $("shelf").querySelectorAll("[data-load]").forEach(b=>b.addEventListener("click",()=>{
+    const p=state.shelf[+b.dataset.load];
+    state.colors=[...p.colors]; state.locked=[false,false,false,false,false];
+    renderAll(); persist(); toast(p.name+" を作業台に広げました");
+    $("palette").scrollIntoView({behavior:"smooth",block:"center"});
+  }));
+  $("shelf").querySelectorAll("[data-del]").forEach(b=>b.addEventListener("click",()=>{
+    const [gone]=state.shelf.splice(+b.dataset.del,1);
+    renderShelf(); persist(); toast(gone.name+" を棚から外しました");
+  }));
+}
+function renderAll(){renderRules();renderPalette();renderVision();renderContrast();renderExport();renderShelf()}
+
+$("seed").addEventListener("input",e=>{state.seed=e.target.value;regenerate(false);renderAll();persist()});
+$("shuffle").addEventListener("click",()=>{
+  if(state.locked.every(Boolean)){toast("全部に鍵がかかっています。どれか外してください");return}
+  regenerate(true); renderAll(); persist();
+});
+$("save").addEventListener("click",()=>{
+  const name=nearestName(hexToRgb(state.colors[0]))+"の組 "+(state.shelf.length+1);
+  state.shelf.unshift({name,colors:[...state.colors],ruleLabel:RULES[state.rule].label});
+  state.shelf=state.shelf.slice(0,60);
+  renderShelf(); persist(); toast(name+" を棚に保存しました");
+});
+$("copyCss").addEventListener("click",()=>copyText($("cssOut").textContent,"CSS変数をコピーしました"));
+$("copyJson").addEventListener("click",()=>copyText($("jsonOut").textContent,"JSONをコピーしました"));
+document.addEventListener("keydown",e=>{
+  if(e.target.matches("input,textarea,select")||e.metaKey||e.ctrlKey||e.altKey) return;
+  if(e.code==="Space"){e.preventDefault();$("shuffle").click()}
+  if(e.key==="s"||e.key==="S") $("save").click();
+});
+
+load();
+if(state.colors.length!==5) regenerate(false);
+$("seed").value=state.seed;
+renderAll();
+</script>
+</body>
+</html>
