@@ -41,6 +41,16 @@ label.lab{font-size:13px;color:var(--muted);font-weight:700}
 .btn:active{transform:translateY(1px)}
 input[type="color"]{width:52px;height:44px;padding:2px;border:1px solid var(--outline);
   border-radius:var(--r-s);background:var(--surface-2);cursor:pointer}
+.photo{display:flex;flex-wrap:wrap;gap:14px;align-items:center;border:1px dashed var(--outline);
+  border-radius:var(--r-l);padding:14px 16px;margin:14px 0;background:var(--surface-2)}
+.photo.drag{border-color:var(--primary);background:var(--surface-3)}
+.photo img{width:96px;height:64px;object-fit:cover;border-radius:var(--r-s);border:1px solid var(--outline)}
+.photo .grow{flex:1;min-width:220px}
+.photo .grow b{display:block}
+.photo .grow span{color:var(--muted);font-size:13px}
+.shares{display:flex;height:34px;border-radius:var(--r-s);overflow:hidden;border:1px solid var(--outline);margin-top:10px}
+.shares span{display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;
+  font-variant-numeric:tabular-nums;min-width:0;overflow:hidden;white-space:nowrap}
 /* 大胆さの1か所: 画面を貫く5本の色柱 */
 .columns{display:grid;grid-template-columns:repeat(5,1fr);border-radius:var(--r-l);overflow:hidden;
   border:1px solid var(--outline);min-height:340px}
@@ -121,6 +131,17 @@ footer{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--muted);fon
     <label class="lab" for="seed">種の色</label>
     <input type="color" id="seed" value="#2a6fdb">
     <span class="hint" style="margin:0">種を変えると、鍵をかけていない色が組み直されます。</span>
+  </div>
+
+  <div class="photo" id="photoZone">
+    <img id="photoPreview" alt="読み込んだ写真のプレビュー" hidden>
+    <div class="grow">
+      <b>写真から主要な5色を抜く</b>
+      <span id="photoNote">画像を選ぶか、ここへ落としてください。処理はこの端末の中だけで行い、写真は保存しません。</span>
+      <div class="shares" id="photoShares" hidden aria-label="写真の中で各色が占める割合"></div>
+    </div>
+    <input type="file" id="photoFile" accept="image/*" hidden>
+    <button class="btn" id="photoBtn" type="button">写真を選ぶ</button>
   </div>
 
   <div class="columns" id="palette" aria-label="現在のパレット"></div>
@@ -259,11 +280,69 @@ function readableOn(rgb){
   return contrastRatio(rgb,{r:255,g:255,b:255})>=contrastRatio(rgb,{r:10,g:10,b:14})
     ? "#ffffff" : "#101014";
 }
+/* 写真の主要色: 中央値分割(median-cut)で色空間を5箱に分け、箱の平均と占有率を返す */
+function extractPalette(pixels,count){
+  const pts=pixels.filter(px=>Array.isArray(px)&&px.length>=3&&px.every(v=>Number.isFinite(v)));
+  if(!pts.length||count<1) return [];
+  let boxes=[pts];
+  while(boxes.length<count){
+    let bi=-1,bScore=-1,bCh=0;
+    boxes.forEach((box,i)=>{
+      if(box.length<2) return;
+      for(let ch=0;ch<3;ch++){
+        let mn=255,mx=0;
+        for(const px of box){if(px[ch]<mn)mn=px[ch];if(px[ch]>mx)mx=px[ch]}
+        const score=(mx-mn)*Math.sqrt(box.length);
+        if(score>bScore){bScore=score;bi=i;bCh=ch}
+      }
+    });
+    if(bi<0||bScore<=0) break;
+    const box=[...boxes[bi]].sort((a,b)=>a[bCh]-b[bCh]);
+    const mid=Math.floor(box.length/2);
+    boxes.splice(bi,1,box.slice(0,mid),box.slice(mid));
+  }
+  /* 箱の平均を初期中心に、k-meansで数回寄せて中心と占有率を締める */
+  let centers=boxes.map(box=>[0,1,2].map(ch=>box.reduce((sum,px)=>sum+px[ch],0)/box.length));
+  let counts=centers.map(()=>0);
+  for(let iter=0;iter<16;iter++){
+    const sums=centers.map(()=>[0,0,0]); counts=centers.map(()=>0);
+    for(const px of pts){
+      let bi=0,bd=Infinity;
+      centers.forEach((c,i)=>{
+        const d=(px[0]-c[0])**2+(px[1]-c[1])**2+(px[2]-c[2])**2;
+        if(d<bd){bd=d;bi=i}
+      });
+      counts[bi]++; sums[bi][0]+=px[0]; sums[bi][1]+=px[1]; sums[bi][2]+=px[2];
+    }
+    const next=centers.map((c,i)=>{
+      if(counts[i]) return sums[i].map(v=>v/counts[i]);
+      /* 空になった中心は、どの中心からも一番遠い画素へ置き直す */
+      let far=pts[0],fd=-1;
+      for(const px of pts){
+        const d=Math.min(...centers.map(cc=>(px[0]-cc[0])**2+(px[1]-cc[1])**2+(px[2]-cc[2])**2));
+        if(d>fd){fd=d;far=px}
+      }
+      return [...far];
+    });
+    const moved=next.some((c,i)=>c.some((v,ch)=>Math.abs(v-centers[i][ch])>0.5));
+    centers=next;
+    if(!moved) break;
+  }
+  const total=pts.length;
+  const out=centers.map((c,i)=>({
+    hex:rgbToHex({r:c[0],g:c[1],b:c[2]}),share:counts[i]/total*100
+  })).sort((a,b)=>b.share-a.share);
+  while(out.length<count) out.push({...out[out.length-1],share:0});
+  return out;
+}
+function escapeHtml(text){
+  return String(text).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
 /*PURE-END*/
 
 /* ---------- 状態 ---------- */
 const LS_KEY="nijiiro-lab-v1";
-let state={rule:"analogous",seed:"#2a6fdb",colors:[],locked:[false,false,false,false,false],shelf:[]};
+let state={rule:"analogous",seed:"#2a6fdb",colors:[],locked:[false,false,false,false,false],shelf:[],photoShares:null,photoName:""};
 function load(){
   try{
     const raw=JSON.parse(localStorage.getItem(LS_KEY)||"null");
@@ -272,6 +351,9 @@ function load(){
     if(hexToRgb(raw.seed||"")) state.seed=raw.seed;
     if(Array.isArray(raw.colors)&&raw.colors.length===5&&raw.colors.every(c=>hexToRgb(c))) state.colors=raw.colors;
     if(Array.isArray(raw.locked)&&raw.locked.length===5) state.locked=raw.locked.map(Boolean);
+    if(Array.isArray(raw.photoShares)&&raw.photoShares.length===5
+      &&raw.photoShares.every(v=>Number.isFinite(v)&&v>=0&&v<=100)) state.photoShares=raw.photoShares;
+    if(typeof raw.photoName==="string") state.photoName=raw.photoName.slice(0,80);
     if(Array.isArray(raw.shelf)) state.shelf=raw.shelf.filter(p=>p&&typeof p.name==="string"
       &&Array.isArray(p.colors)&&p.colors.length===5&&p.colors.every(c=>hexToRgb(c))).slice(0,60);
   }catch(e){/* 壊れた保存は読み捨てる */}
@@ -296,6 +378,7 @@ async function copyText(text,msg){
 
 /* ---------- 組み立て ---------- */
 function regenerate(jittered){
+  state.photoShares=null; state.photoName="";
   const fresh=buildPalette(state.seed,state.rule,jittered?()=>({
     h:(Math.random()-0.5)*14, s:(Math.random()-0.5)*16, l:(Math.random()-0.5)*10
   }):null);
@@ -332,7 +415,7 @@ function renderPalette(){
   $("palette").querySelectorAll("[data-hex]").forEach(inp=>inp.addEventListener("change",()=>{
     const rgb=hexToRgb(inp.value);
     if(!rgb){toast("色は #RRGGBB の形で入れてください");renderPalette();return}
-    state.colors[+inp.dataset.hex]=rgbToHex(rgb); renderAll(); persist();
+    state.colors[+inp.dataset.hex]=rgbToHex(rgb); state.photoShares=null; state.photoName=""; renderAll(); persist();
   }));
 }
 function renderVision(){
@@ -376,15 +459,16 @@ function renderShelf(){
   $("shelf").innerHTML=state.shelf.map((p,i)=>`
     <div class="saved">
       <div class="bars">${p.colors.map(c=>`<span style="background:${c}"></span>`).join("")}</div>
-      <div class="meta"><b>${p.name}</b><span style="color:var(--muted);font-size:12px">${p.ruleLabel||""}</span></div>
+      <div class="meta"><b>${escapeHtml(p.name)}</b><span style="color:var(--muted);font-size:12px">${escapeHtml(p.ruleLabel||"")}</span></div>
       <div class="row">
         <button type="button" class="btn" data-load="${i}">作業台へ</button>
-        <button type="button" class="btn" data-del="${i}" aria-label="${p.name} を棚から外す">外す</button>
+        <button type="button" class="btn" data-del="${i}" aria-label="${escapeHtml(p.name)} を棚から外す">外す</button>
       </div>
     </div>`).join("");
   $("shelf").querySelectorAll("[data-load]").forEach(b=>b.addEventListener("click",()=>{
     const p=state.shelf[+b.dataset.load];
     state.colors=[...p.colors]; state.locked=[false,false,false,false,false];
+    state.photoShares=null; state.photoName="";
     renderAll(); persist(); toast(p.name+" を作業台に広げました");
     $("palette").scrollIntoView({behavior:"smooth",block:"center"});
   }));
@@ -393,7 +477,19 @@ function renderShelf(){
     renderShelf(); persist(); toast(gone.name+" を棚から外しました");
   }));
 }
-function renderAll(){renderRules();renderPalette();renderVision();renderContrast();renderExport();renderShelf()}
+function renderPhotoShares(){
+  const bar=$("photoShares"), note=$("photoNote");
+  if(!state.photoShares){bar.hidden=true;bar.innerHTML="";
+    if(!note.dataset.keep) note.textContent="画像を選ぶか、ここへ落としてください。処理はこの端末の中だけで行い、写真は保存しません。";
+    return}
+  bar.hidden=false;
+  bar.innerHTML=state.colors.map((hex,i)=>{
+    const share=state.photoShares[i];
+    return `<span style="background:${hex};color:${readableOn(hexToRgb(hex))};flex:${Math.max(share,0.001)}" title="${hex.toUpperCase()} ${share.toFixed(1)}%">${share>=7?share.toFixed(0)+"%":""}</span>`;
+  }).join("");
+  note.textContent=(state.photoName?state.photoName+" から":"写真から")+"抜いた5色です。帯の幅が写真の中の割合です。";
+}
+function renderAll(){renderRules();renderPalette();renderVision();renderContrast();renderExport();renderShelf();renderPhotoShares()}
 
 $("seed").addEventListener("input",e=>{state.seed=e.target.value;regenerate(false);renderAll();persist()});
 $("shuffle").addEventListener("click",()=>{
@@ -413,6 +509,49 @@ document.addEventListener("keydown",e=>{
   if(e.code==="Space"){e.preventDefault();$("shuffle").click()}
   if(e.key==="s"||e.key==="S") $("save").click();
 });
+
+/* ---------- 写真から抜く ---------- */
+let photoUrl="";
+function handlePhoto(file){
+  if(!file) return;
+  if(!file.type.startsWith("image/")){toast("画像ファイルを選んでください");return}
+  const url=URL.createObjectURL(file);
+  const img=new Image();
+  img.onload=()=>{
+    try{
+      const maxSide=160, scale=Math.min(1,maxSide/Math.max(img.naturalWidth,img.naturalHeight));
+      const w=Math.max(1,Math.round(img.naturalWidth*scale)), h=Math.max(1,Math.round(img.naturalHeight*scale));
+      const canvas=document.createElement("canvas"); canvas.width=w; canvas.height=h;
+      const ctx=canvas.getContext("2d",{willReadFrequently:true});
+      ctx.drawImage(img,0,0,w,h);
+      const data=ctx.getImageData(0,0,w,h).data, pixels=[];
+      for(let i=0;i<data.length;i+=4){
+        if(data[i+3]<125) continue;
+        pixels.push([data[i],data[i+1],data[i+2]]);
+      }
+      const found=extractPalette(pixels,5);
+      if(!found.length){toast("色を読み取れませんでした。別の写真で試してください");return}
+      state.colors=found.map(f=>f.hex);
+      state.photoShares=found.map(f=>Math.round(f.share*10)/10);
+      state.photoName=file.name.slice(0,80);
+      state.seed=found[0].hex; $("seed").value=state.seed;
+      state.locked=[false,false,false,false,false];
+      if(photoUrl) URL.revokeObjectURL(photoUrl);
+      photoUrl=url;
+      const preview=$("photoPreview"); preview.src=url; preview.hidden=false;
+      renderAll(); persist();
+      toast("写真から5色を抜きました");
+    }catch(e){URL.revokeObjectURL(url);toast("この写真は読み取れませんでした")}
+  };
+  img.onerror=()=>{URL.revokeObjectURL(url);toast("この写真は開けませんでした")};
+  img.src=url;
+}
+$("photoBtn").addEventListener("click",()=>$("photoFile").click());
+$("photoFile").addEventListener("change",e=>{handlePhoto(e.target.files[0]);e.target.value=""});
+const zone=$("photoZone");
+["dragenter","dragover"].forEach(ev=>zone.addEventListener(ev,e=>{e.preventDefault();zone.classList.add("drag")}));
+["dragleave","drop"].forEach(ev=>zone.addEventListener(ev,e=>{e.preventDefault();zone.classList.remove("drag")}));
+zone.addEventListener("drop",e=>handlePhoto(e.dataTransfer.files&&e.dataTransfer.files[0]));
 
 load();
 if(state.colors.length!==5) regenerate(false);
