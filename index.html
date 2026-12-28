@@ -120,6 +120,7 @@ footer{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--muted);fon
   <div class="controls" style="margin:0">
     <button class="btn primary" id="shuffle" type="button">組み直す</button>
     <button class="btn" id="save" type="button">棚に保存する</button>
+    <button class="btn" id="share" type="button">共有リンクをコピー</button>
   </div>
 </header>
 <main>
@@ -161,7 +162,7 @@ footer{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--muted);fon
 
   <section aria-labelledby="h-export">
     <h2 id="h-export">持ち帰る</h2>
-    <p class="sub">役割名つきのCSS変数と、JSON。貼るだけで使えます。</p>
+    <p class="sub">役割名つきのCSS変数と、JSON。貼るだけで使えます。「共有リンクをコピー」で渡せば、開いた人の作業台にこの5色（調和ルールと鍵つき）がそのまま広がります。</p>
     <div class="export">
       <div>
         <pre id="cssOut" tabindex="0"></pre>
@@ -177,6 +178,10 @@ footer{max-width:1180px;margin:0 auto;padding:0 20px 40px;color:var(--muted);fon
   <section aria-labelledby="h-shelf">
     <h2 id="h-shelf">パレットの棚 <span id="shelfCount" style="color:var(--muted);font-size:15px"></span></h2>
     <p class="sub">保存したパレットはこの端末に残ります。押すと作業台に戻ります。</p>
+    <div class="controls" id="shelfUndo" hidden>
+      <span class="hint" style="margin:0" id="shelfUndoText"></span>
+      <button class="btn" id="shelfUndoBtn" type="button">元に戻す</button>
+    </div>
     <div class="shelf" id="shelf"></div>
     <div class="empty" id="shelfEmpty">まだ空っぽです。気に入った組み合わせができたら「棚に保存する」を押してください。</div>
   </section>
@@ -338,6 +343,26 @@ function extractPalette(pixels,count){
 function escapeHtml(text){
   return String(text).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 }
+/* 共有リンク: 5色・調和ルール・鍵・種の色をハッシュに畳む。開いた側は検証してから取り込む */
+function encodeShare(colors,rule,locked,seed){
+  const bare=hex=>String(hex).replace(/^#/,"").toLowerCase();
+  return "#c="+colors.map(bare).join("-")+"&r="+rule
+    +"&l="+locked.map(v=>v?"1":"0").join("")+"&s="+bare(seed);
+}
+function decodeShare(hash){
+  try{
+    const q=new URLSearchParams(String(hash||"").replace(/^#/,""));
+    const parts=(q.get("c")||"").split("-");
+    if(parts.length!==5||!parts.every(p=>/^[0-9a-f]{6}$/i.test(p))) return null;
+    const rule=q.get("r"), locks=q.get("l")||"", seed=q.get("s")||"";
+    return {
+      colors:parts.map(p=>"#"+p.toLowerCase()),
+      rule:RULES[rule]?rule:null,
+      locked:/^[01]{5}$/.test(locks)?[...locks].map(v=>v==="1"):[false,false,false,false,false],
+      seed:/^[0-9a-f]{6}$/i.test(seed)?"#"+seed.toLowerCase():null
+    };
+  }catch(e){return null}
+}
 /*PURE-END*/
 
 /* ---------- 状態 ---------- */
@@ -467,13 +492,21 @@ function renderShelf(){
     </div>`).join("");
   $("shelf").querySelectorAll("[data-load]").forEach(b=>b.addEventListener("click",()=>{
     const p=state.shelf[+b.dataset.load];
-    state.colors=[...p.colors]; state.locked=[false,false,false,false,false];
+    state.colors=[...p.colors];
+    if(RULES[p.rule]) state.rule=p.rule;
+    state.locked=Array.isArray(p.locked)&&p.locked.length===5?p.locked.map(Boolean):[false,false,false,false,false];
+    if(hexToRgb(p.seed||"")) state.seed=p.seed;
+    $("seed").value=state.seed;
     state.photoShares=null; state.photoName="";
     renderAll(); persist(); toast(p.name+" を作業台に広げました");
     $("palette").scrollIntoView({behavior:"smooth",block:"center"});
   }));
   $("shelf").querySelectorAll("[data-del]").forEach(b=>b.addEventListener("click",()=>{
-    const [gone]=state.shelf.splice(+b.dataset.del,1);
+    const at=+b.dataset.del;
+    const [gone]=state.shelf.splice(at,1);
+    lastGone={item:gone,at};
+    $("shelfUndoText").textContent=gone.name+" を棚から外しました。";
+    $("shelfUndo").hidden=false;
     renderShelf(); persist(); toast(gone.name+" を棚から外しました");
   }));
 }
@@ -496,11 +529,29 @@ $("shuffle").addEventListener("click",()=>{
   if(state.locked.every(Boolean)){toast("全部に鍵がかかっています。どれか外してください");return}
   regenerate(true); renderAll(); persist();
 });
+let lastGone=null;
+$("shelfUndoBtn").addEventListener("click",()=>{
+  if(!lastGone) return;
+  state.shelf.splice(Math.min(lastGone.at,state.shelf.length),0,lastGone.item);
+  toast(lastGone.item.name+" を棚に戻しました");
+  lastGone=null; $("shelfUndo").hidden=true;
+  renderShelf(); persist();
+});
 $("save").addEventListener("click",()=>{
+  const key=state.colors.join(",");
+  const dup=state.shelf.find(p=>p.colors.join(",")===key);
+  if(dup){toast("同じ5色が「"+dup.name+"」として棚にあります");return}
   const name=nearestName(hexToRgb(state.colors[0]))+"の組 "+(state.shelf.length+1);
-  state.shelf.unshift({name,colors:[...state.colors],ruleLabel:RULES[state.rule].label});
+  state.shelf.unshift({name,colors:[...state.colors],rule:state.rule,
+    ruleLabel:RULES[state.rule].label,locked:[...state.locked],seed:state.seed});
   state.shelf=state.shelf.slice(0,60);
   renderShelf(); persist(); toast(name+" を棚に保存しました");
+});
+$("share").addEventListener("click",()=>{
+  const url=location.origin+location.pathname
+    +encodeShare(state.colors,state.rule,state.locked,state.seed);
+  history.replaceState(null,"",url);
+  copyText(url,"共有リンクをコピーしました。開くとこの5色が広がります");
 });
 $("copyCss").addEventListener("click",()=>copyText($("cssOut").textContent,"CSS変数をコピーしました"));
 $("copyJson").addEventListener("click",()=>copyText($("jsonOut").textContent,"JSONをコピーしました"));
@@ -553,10 +604,29 @@ const zone=$("photoZone");
 ["dragleave","drop"].forEach(ev=>zone.addEventListener(ev,e=>{e.preventDefault();zone.classList.remove("drag")}));
 zone.addEventListener("drop",e=>handlePhoto(e.dataTransfer.files&&e.dataTransfer.files[0]));
 
+function applyShare(got){
+  state.colors=got.colors;
+  if(got.rule) state.rule=got.rule;
+  state.locked=got.locked;
+  state.seed=got.seed||got.colors[0];
+  state.photoShares=null; state.photoName="";
+  $("seed").value=state.seed;
+}
 load();
-if(state.colors.length!==5) regenerate(false);
+const shared=decodeShare(location.hash);
+if(shared){applyShare(shared);persist()}
+else if(state.colors.length!==5) regenerate(false);
 $("seed").value=state.seed;
 renderAll();
+if(shared) toast("共有リンクの5色を作業台に広げました");
+else if(location.hash.includes("c=")) toast("共有リンクの色を読み取れませんでした");
+window.addEventListener("hashchange",()=>{
+  const got=decodeShare(location.hash);
+  if(!got) return;
+  if(got.colors.join(",")===state.colors.join(",")) return;
+  applyShare(got); renderAll(); persist();
+  toast("共有リンクの5色を作業台に広げました");
+});
 </script>
 <script src="https://studysaltmuse.github.io/rating.js" defer></script>
 </body>
